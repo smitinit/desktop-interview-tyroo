@@ -21,8 +21,12 @@ import { Room } from "livekit-client";
 import "@livekit/components-styles";
 
 import { InterviewRoom } from "./components/InterviewRoom";
-import { PreJoinScreen } from "./components/PreJoinScreen";
+import { Step1InterviewType } from "./components/Step1InterviewType";
+import { Step2InterviewDetails } from "./components/Step2InterviewDetails";
+import { Step3DevicesAndJoin } from "./components/Step3DevicesAndJoin";
+import { Stepper } from "./components/Stepper";
 import type { TokenResponse } from "./types";
+import { useWizardStore } from "./store/wizardStore";
 
 // ─── Env ──────────────────────────────────────────────────────────────────────
 
@@ -77,12 +81,6 @@ export default function App() {
     getInterviewTokenFromPath(),
   );
   const [participantIdentity, setParticipantIdentity] = useState<string>("");
-  const [roomMode, setRoomMode] = useState<"new" | "join">(() =>
-    getInterviewTokenFromPath() ? "join" : "new",
-  );
-  const [roomCode, setRoomCode] = useState<string>(
-    () => getInterviewTokenFromPath() ?? "",
-  );
 
   // When the room fires "disconnected", return to the pre-join screen.
   useEffect(() => {
@@ -103,11 +101,27 @@ export default function App() {
     const onPopState = () => {
       const token = getInterviewTokenFromPath();
       setInterviewToken(token);
-      setRoomCode(token ?? "");
-      setRoomMode(token ? "join" : "new");
+      useWizardStore.setState((state) => ({
+        data: {
+          ...state.data,
+          roomMode: token ? "join" : "new",
+          roomCode: token ?? "",
+        },
+      }));
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    const token = getInterviewTokenFromPath();
+    useWizardStore.setState((state) => ({
+      data: {
+        ...state.data,
+        roomMode: token ? "join" : "new",
+        roomCode: token ?? "",
+      },
+    }));
   }, []);
 
   const handleJoin = useCallback(
@@ -121,17 +135,21 @@ export default function App() {
       setAppState("loading");
       setErrorMsg("");
 
+      const wizardData = useWizardStore.getState().data;
+      useWizardStore.getState().setData(values);
+      const mergedData = useWizardStore.getState().data;
+
       const resolvedUsername = values.username.trim() || "candidate";
       setUsername(resolvedUsername);
 
       try {
-        const codeFromForm = values.roomCode?.trim();
+        const codeFromForm = mergedData.roomCode.trim();
         const activeToken =
-          values.roomMode === "join"
+          mergedData.roomMode === "join"
             ? codeFromForm || interviewToken || getInterviewTokenFromPath()
             : null;
 
-        if (values.roomMode === "join" && !activeToken) {
+        if (mergedData.roomMode === "join" && !activeToken) {
           throw new Error("Enter an interview code to join an existing room.");
         }
 
@@ -141,9 +159,26 @@ export default function App() {
             `${API_URL}/interview/${encodeURIComponent(activeToken)}/join?username=${encodeURIComponent(resolvedUsername)}&user_id=${encodeURIComponent(dummyUserId)}`,
           );
         } else {
-          joinRes = await fetch(
-            `${API_URL}/interview/new?username=${encodeURIComponent(resolvedUsername)}&user_id=${encodeURIComponent(dummyUserId)}`,
-          );
+          const context = {
+            candidate_name: wizardData.candidateName || resolvedUsername,
+            interview_type: wizardData.interviewType,
+            job_description: wizardData.jobDescription,
+            resume_text: wizardData.resumeText,
+            company_name: wizardData.companyName,
+            role_title: wizardData.roleTitle,
+            target_role: wizardData.targetRole,
+            experience_level: wizardData.experienceLevel,
+            custom_notes: wizardData.customNotes,
+          };
+          joinRes = await fetch(`${API_URL}/interview/new`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              username: resolvedUsername,
+              user_id: dummyUserId,
+              context,
+            }),
+          });
         }
         if (!joinRes.ok) {
           throw new Error(
@@ -159,8 +194,10 @@ export default function App() {
             window.history.replaceState({}, "", nextPath);
           }
           setInterviewToken(data.interview_token);
-          setRoomCode(data.interview_token);
-          setRoomMode("join");
+          useWizardStore.getState().setData({
+            roomMode: "join",
+            roomCode: data.interview_token,
+          });
         }
 
         await room.connect(LIVEKIT_URL, data.token);
@@ -244,15 +281,15 @@ export default function App() {
   // It manages local media tracks on its own and does not need a room.
   if (appState !== "connected") {
     return (
-      <PreJoinScreen
-        isLoading={appState === "loading"}
-        errorMsg={errorMsg}
-        roomMode={roomMode}
-        roomCode={roomCode}
-        onRoomModeChange={setRoomMode}
-        onRoomCodeChange={setRoomCode}
-        onJoin={handleJoin}
-      />
+      <Stepper stepLabels={["Interview type", "Details", "Join"]}>
+        <Step1InterviewType />
+        <Step2InterviewDetails />
+        <Step3DevicesAndJoin
+          isLoading={appState === "loading"}
+          errorMsg={errorMsg}
+          onJoin={handleJoin}
+        />
+      </Stepper>
     );
   }
 
