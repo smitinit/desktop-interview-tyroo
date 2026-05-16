@@ -79,6 +79,15 @@ export function ReportFetcher() {
           <Button
             variant="outline"
             onClick={() => {
+              window.history.pushState({}, "", "/running-apps");
+              window.dispatchEvent(new PopStateEvent("popstate"));
+            }}
+          >
+            Running Apps
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
               setToken("");
               setReport(null);
               setError(null);

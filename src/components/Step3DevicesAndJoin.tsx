@@ -47,6 +47,8 @@ export function Step3DevicesAndJoin({
   const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState<string>(
     data.videoDeviceId,
   );
+  const [usernameError, setUsernameError] = useState<string>("");
+  const [roomCodeError, setRoomCodeError] = useState<string>("");
 
   const audioDevices = useMediaDevices({ kind: "audioinput" });
   const videoDevices = useMediaDevices({ kind: "videoinput" });
@@ -64,17 +66,30 @@ export function Step3DevicesAndJoin({
   );
 
   const handleSubmit = () => {
-    const normalizedUsername =
-      username.trim() || data.candidateName.trim() || "candidate";
+    const normalizedUsername = username.trim();
+
+    if (!normalizedUsername) {
+      setUsernameError("Candidate name is required");
+      return;
+    }
+
+    if (data.roomMode === "join" && !(data.roomCode ?? "").trim()) {
+      setRoomCodeError("Interview code is required to join");
+      return;
+    }
+
+    setUsernameError("");
+    setRoomCodeError("");
     setData({
       username: normalizedUsername,
+      candidateName: normalizedUsername,
       audioDeviceId,
       videoDeviceId,
     });
     onJoin({
       username: normalizedUsername,
       roomMode: data.roomMode,
-      roomCode: data.roomCode.trim() || undefined,
+      roomCode: (data.roomCode ?? "").trim() || undefined,
       audioDeviceId,
       videoDeviceId,
     });
@@ -130,21 +145,35 @@ export function Step3DevicesAndJoin({
           <Label htmlFor="roomCode">Interview code</Label>
           <Input
             id="roomCode"
+            aria-invalid={Boolean(roomCodeError)}
             value={data.roomCode}
-            onChange={(event) => setData({ roomCode: event.target.value })}
+            onChange={(event) => {
+              setRoomCodeError("");
+              setData({ roomCode: event.target.value });
+            }}
             placeholder="e.g. ab12cd34ef"
           />
+          {roomCodeError && (
+            <p className="text-sm text-destructive">{roomCodeError}</p>
+          )}
         </div>
       )}
 
       <div className="space-y-2">
-        <Label htmlFor="username">Username</Label>
+        <Label htmlFor="username">Candidate name</Label>
         <Input
           id="username"
-          value={username || data.candidateName || ""}
-          onChange={(event) => setUsername(event.target.value)}
-          placeholder="Your name"
+          value={username}
+          aria-invalid={Boolean(usernameError)}
+          onChange={(event) => {
+            setUsernameError("");
+            setUsername(event.target.value);
+          }}
+          placeholder="Enter candidate name"
         />
+        {usernameError && (
+          <p className="text-sm text-destructive">{usernameError}</p>
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">

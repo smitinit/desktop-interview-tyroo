@@ -25,8 +25,11 @@ import { Step1InterviewType } from "./components/Step1InterviewType";
 import { Step2InterviewDetails } from "./components/Step2InterviewDetails";
 import { Step3DevicesAndJoin } from "./components/Step3DevicesAndJoin";
 import { Stepper } from "./components/Stepper";
+import { RunningAppsPage } from "./components/RunningAppsPage";
 import type { TokenResponse } from "./types";
 import { useWizardStore } from "./store/wizardStore";
+import useRoleFormStore from "./store/roleFormStore";
+import useJdResumeFormStore from "./store/jdResumeFormStore";
 
 // ─── Env ──────────────────────────────────────────────────────────────────────
 
@@ -74,6 +77,9 @@ type AppState = "prejoin" | "loading" | "connected";
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function App() {
+  const [currentPath, setCurrentPath] = useState<string>(
+    () => window.location.pathname,
+  );
   const [appState, setAppState] = useState<AppState>("prejoin");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [username, setUsername] = useState<string>("");
@@ -99,6 +105,7 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
+      setCurrentPath(window.location.pathname);
       const token = getInterviewTokenFromPath();
       setInterviewToken(token);
       useWizardStore.setState((state) => ({
@@ -113,16 +120,7 @@ export default function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  useEffect(() => {
-    const token = getInterviewTokenFromPath();
-    useWizardStore.setState((state) => ({
-      data: {
-        ...state.data,
-        roomMode: token ? "join" : "new",
-        roomCode: token ?? "",
-      },
-    }));
-  }, []);
+  // initial currentPath and wizard state are set during initialization
 
   const handleJoin = useCallback(
     async (values: {
@@ -138,12 +136,15 @@ export default function App() {
       const wizardData = useWizardStore.getState().data;
       useWizardStore.getState().setData(values);
       const mergedData = useWizardStore.getState().data;
+      // gather per-form stores so we can send the full context
+      const roleForm = useRoleFormStore.getState().values;
+      const jdForm = useJdResumeFormStore.getState().values;
 
       const resolvedUsername = values.username.trim() || "candidate";
       setUsername(resolvedUsername);
 
       try {
-        const codeFromForm = mergedData.roomCode.trim();
+        const codeFromForm = (mergedData.roomCode ?? "").trim();
         const activeToken =
           mergedData.roomMode === "join"
             ? codeFromForm || interviewToken || getInterviewTokenFromPath()
@@ -160,6 +161,7 @@ export default function App() {
           );
         } else {
           const context = {
+            // core wizard fields
             candidate_name: wizardData.candidateName || resolvedUsername,
             interview_type: wizardData.interviewType,
             job_description: wizardData.jobDescription,
@@ -169,6 +171,27 @@ export default function App() {
             target_role: wizardData.targetRole,
             experience_level: wizardData.experienceLevel,
             custom_notes: wizardData.customNotes,
+            // role form fields (if present)
+            role_email: roleForm.email_address,
+            role_phone: roleForm.phone_number,
+            preferred_language: roleForm.preferred_language,
+            job_role_position: roleForm.job_role_position,
+            domain_industry: roleForm.domain_industry,
+            years_of_experience: roleForm.years_of_experience,
+            target_company: roleForm.target_company,
+            interview_type_choice: roleForm.interview_type,
+            difficulty_level: roleForm.difficulty_level,
+            focus_areas: roleForm.focus_areas,
+            job_description_text: roleForm.job_description_text,
+            // jd/resume form fields
+            paste_job_description: jdForm.pasteJobDescription,
+            jd_role_title: jdForm.job_role_title,
+            jd_company_name: jdForm.company_name,
+            jd_experience_level: jdForm.experience_level,
+            jd_focus_areas: jdForm.focus_areas,
+            interview_style: jdForm.interview_style,
+            jd_resume_text: jdForm.resume_text,
+            jd_uploaded_text: jdForm.jd_uploaded_text,
           };
           joinRes = await fetch(`${API_URL}/interview/new`, {
             method: "POST",
@@ -276,6 +299,17 @@ export default function App() {
     void room.disconnect();
     // State will be reset by the "disconnected" event listener above
   }, [interviewToken, participantIdentity, username]);
+
+  if (currentPath === "/running-apps") {
+    return (
+      <RunningAppsPage
+        onBack={() => {
+          window.history.pushState({}, "", "/");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        }}
+      />
+    );
+  }
 
   // PreJoin is intentionally rendered OUTSIDE RoomContext.Provider.
   // It manages local media tracks on its own and does not need a room.

@@ -13,6 +13,7 @@ import {
   useTracks,
   // ── Data / transcript ───────────────────────────────────────────
   useTranscriptions,
+  useChat,
   // ── Layout ──────────────────────────────────────────────────────
   GridLayout,
   CarouselLayout,
@@ -36,14 +37,7 @@ import { ConnectionState, Track } from "livekit-client";
 import { type TrackReferenceOrPlaceholder } from "@livekit/components-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  LayoutGrid,
-  Focus,
-  MessageSquare,
-  FileText,
-  X,
-  Copy,
-} from "lucide-react";
+import { LayoutGrid, Focus, FileText, X } from "lucide-react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -59,6 +53,14 @@ interface PinMessage {
   trackReference?: TrackReferenceOrPlaceholder;
 }
 
+interface TranscriptItem {
+  id: string;
+  speaker: string;
+  text: string;
+  source: "voice" | "chat";
+  orderMs: number;
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatDuration(secs: number): string {
@@ -69,10 +71,10 @@ function formatDuration(secs: number): string {
   return `${m}:${s}`;
 }
 
-function useAutoScrollRef(dep: unknown) {
+function useAutoScrollTopRef(dep: unknown) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+    if (ref.current) ref.current.scrollTop = 0;
   }, [dep]);
   return ref;
 }
@@ -104,10 +106,9 @@ function useLayoutContextWithPin() {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-type SidePanel = "chat" | "transcript" | null;
 type VideoLayout = "grid" | "focus";
 
-const SIDE_PANEL_KEY = "ir_active_side_panel";
+const TRANSCRIPT_PANEL_KEY = "ir_transcript_panel_visible";
 const SAVE_BATCH_TURNS = 2;
 const TURN_STABLE_DEBOUNCE_MS = 1200;
 const PERSIST_BACKOFF_MS = 15000;
@@ -158,10 +159,9 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
     [videoTracks, focusTrack],
   );
 
-  const [sidePanel, setSidePanel] = useState<SidePanel>(() => {
-    const stored = window.localStorage.getItem(SIDE_PANEL_KEY);
-    if (stored === "chat" || stored === "transcript") return stored;
-    return "transcript";
+  const [showTranscriptPanel, setShowTranscriptPanel] = useState(() => {
+    const stored = window.localStorage.getItem(TRANSCRIPT_PANEL_KEY);
+    return stored === null ? true : stored === "true";
   });
 
   const transcriptEntries = useMemo(
@@ -172,8 +172,13 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
     [transcriptionsRaw],
   );
 
+  const { chatMessages } = useChat();
+  const [persistedChatIds, setPersistedChatIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+
   const [persistedTranscript, setPersistedTranscript] = useState<
-    Array<{ id: string; speaker: string; text: string }>
+    Array<TranscriptItem>
   >([]);
 
   const persistTimersRef = useRef<Map<string, number>>(new Map());
@@ -201,13 +206,22 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       .then(async (res) => {
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as {
-          items?: Array<{ id: number; speaker: string; text: string }>;
+          items?: Array<{
+            id: number;
+            speaker: string;
+            text: string;
+            source?: string;
+            created_at?: string;
+          }>;
         };
         if (cancelled) return;
         const next = (data.items ?? []).map((item) => ({
           id: `db-${item.id}`,
           speaker: item.speaker,
           text: item.text,
+          source:
+            item.source === "chat" ? ("chat" as const) : ("voice" as const),
+          orderMs: item.created_at ? Date.parse(item.created_at) : item.id,
         }));
         setPersistedTranscript(next);
       })
@@ -217,11 +231,61 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
     };
   }, [interviewToken]);
 
+  // ── Persist chat messages ───────────────────────────────────────────────
+  useEffect(() => {
+    if (!interviewToken || chatMessages.length === 0) return;
+    const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+
+    const newMessages = chatMessages.filter(
+      (msg) => !persistedChatIds.has(msg.id),
+    );
+    if (newMessages.length === 0) return;
+
+    const items = newMessages.map((msg) => ({
+      speaker: msg.from?.identity ?? "unknown",
+      text: msg.message.trim(),
+      participant_identity: msg.from?.identity ?? participantIdentity,
+      segment_id: msg.id,
+      source: "chat" as const,
+    }));
+
+    void fetch(
+      `${apiUrl}/interview/${encodeURIComponent(interviewToken)}/transcript/batch`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      },
+    )
+      .then((res) => {
+        if (res.ok) {
+          setPersistedTranscript((current) => [
+            ...current,
+            ...newMessages.map((msg) => ({
+              id: `chat-db-${msg.id}`,
+              speaker: msg.from?.identity ?? "unknown",
+              text: msg.message.trim(),
+              source: "chat" as const,
+              orderMs: msg.timestamp,
+            })),
+          ]);
+          setPersistedChatIds((current) => {
+            const next = new Set(current);
+            newMessages.forEach((msg) => next.add(msg.id));
+            return next;
+          });
+        }
+      })
+      .catch(console.error);
+  }, [chatMessages, interviewToken, participantIdentity, persistedChatIds]);
+
   // ── Persist side-panel preference ───────────────────────────────────────
   useEffect(() => {
-    if (sidePanel) window.localStorage.setItem(SIDE_PANEL_KEY, sidePanel);
-    else window.localStorage.removeItem(SIDE_PANEL_KEY);
-  }, [sidePanel]);
+    window.localStorage.setItem(
+      TRANSCRIPT_PANEL_KEY,
+      String(showTranscriptPanel),
+    );
+  }, [showTranscriptPanel]);
 
   // ── Live transcript → backend ────────────────────────────────────────────
   useEffect(() => {
@@ -330,19 +394,41 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
 
   // ── Merge transcript ─────────────────────────────────────────────────────
   const mergedTranscriptItems = useMemo(() => {
-    const allItems = [
+    const voiceItems: TranscriptItem[] = [
       ...persistedTranscript,
       ...transcriptEntries.map((e, i) => ({
         id: `live-${e.streamInfo.id}-${i}`,
         speaker: e.participantInfo.identity || "Speaker",
         text: e.text.trim(),
+        source: "voice" as const,
+        orderMs: e.streamInfo.timestamp,
       })),
     ].filter((item) => item.text.length > 0);
+
+    const chatItems = chatMessages
+      .filter((msg) => !persistedChatIds.has(msg.id))
+      .map((msg) => ({
+        id: `chat-${msg.id}`,
+        speaker: msg.from?.identity ?? "unknown",
+        text: msg.message.trim(),
+        source: "chat" as const,
+        orderMs: msg.timestamp,
+      }))
+      .filter((item) => item.text.length > 0);
+
+    const allItems = [...voiceItems, ...chatItems].sort(
+      (left, right) => right.orderMs - left.orderMs,
+    );
 
     const merged: typeof allItems = [];
     for (const item of allItems) {
       const prev = merged[merged.length - 1];
-      if (prev && prev.speaker === item.speaker) {
+      if (
+        prev &&
+        prev.speaker === item.speaker &&
+        prev.source === item.source &&
+        item.source === "voice"
+      ) {
         const next = item.text.trim();
         if (!next) continue;
         if (next.startsWith(prev.text)) {
@@ -361,13 +447,21 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       }
     }
     return merged;
-  }, [persistedTranscript, transcriptEntries]);
+  }, [persistedTranscript, transcriptEntries, chatMessages, persistedChatIds]);
 
-  const transcriptScrollRef = useAutoScrollRef(mergedTranscriptItems.length);
+  const transcriptScrollRef = useAutoScrollTopRef(mergedTranscriptItems.length);
   const hasAgent = Boolean(agent);
-  const togglePanel = (panel: SidePanel) => {
-    setSidePanel((prev) => (prev === panel ? null : panel));
-  };
+  const toggleTranscriptPanel = () => setShowTranscriptPanel((prev) => !prev);
+
+  // ── Get current speaker from latest transcription entry ──────────────────
+  const currentSpeaker = useMemo(() => {
+    // Get the most recent transcription entry to know who is currently speaking
+    if (transcriptEntries.length > 0) {
+      const latestEntry = transcriptEntries[transcriptEntries.length - 1];
+      return latestEntry.participantInfo.identity || null;
+    }
+    return null;
+  }, [transcriptEntries]);
 
   // ── Loading state ────────────────────────────────────────────────────────
   if (connectionState !== ConnectionState.Connected) {
@@ -414,13 +508,9 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       />
 
       {/* ── Header ── */}
-      <header className="h-14 shrink-0 bg-card border-b border-border flex items-center justify-between px-4 z-10 gap-2">
+      <header className="h-14 shrink-0 border-b border-border flex items-center justify-between px-4 z-10 gap-2">
         {/* Left: room info */}
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-semibold text-foreground shrink-0">
-            Interview
-          </span>
-
           {/* Room Name */}
           {roomInfo.name && (
             <RoomName className="text-xs text-muted-foreground border border-border rounded px-1.5 py-0.5 font-mono truncate max-w-[120px]" />
@@ -499,44 +589,16 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             )}
           </Button>
 
-          {/* Chat button - TOGGLING ENABLED, visual state indicator REMOVED */}
-          <div className="relative">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => togglePanel("chat")}
-              className="h-9 w-9 p-0"
-              aria-label="Open chat"
-            >
-              <MessageSquare size={18} />
-            </Button>
-            {/* Unread badge - COMMENTED OUT */}
-            {/* {unreadCount > 0 && sidePanel !== "chat" && (
-              <span className="absolute -top-1.5 -right-1.5 bg-primary text-primary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
-                {unreadCount}
-              </span>
-            )} */}
-          </div>
-
           {/* Transcript button - TOGGLING ENABLED, visual state indicator REMOVED */}
           <Button
             variant="outline"
             size="sm"
-            onClick={() => togglePanel("transcript")}
+            onClick={toggleTranscriptPanel}
             className="h-9 w-9 p-0"
             aria-label="Open transcript"
           >
             <FileText size={18} />
           </Button>
-
-          {/* Whiteboard button - COMMENTED OUT */}
-          {/* <Button
-            variant="outline"
-            size="sm"
-            onClick={() => togglePanel("whiteboard")}
-          >
-            🎨
-          </Button> */}
         </div>
       </header>
 
@@ -589,70 +651,88 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             </div> */}
           </div>
 
-          {/* ── Side panel ── */}
-          {sidePanel !== null && (
+          {/* ── Transcript + Chat panel combined ── */}
+          {showTranscriptPanel && (
             <aside
-              className={`${sidePanel === "chat" ? "w-auto" : "w-96"} shrink-0 flex flex-col border-l border-border bg-card`}
-              aria-label={sidePanel}
+              className="w-md shrink-0 flex flex-col md:border-l"
+              aria-label="transcript"
             >
               <div className="flex items-center justify-between px-4 py-2 border-b border-border shrink-0">
                 <span className="text-sm font-medium capitalize">
-                  {sidePanel}
+                  transcript & chat
                 </span>
                 <Button
                   variant="ghost"
                   size="sm"
                   className="h-7 w-7 p-0"
-                  onClick={() => setSidePanel(null)}
+                  onClick={() => setShowTranscriptPanel(false)}
                   aria-label="Close panel"
                 >
                   <X size={16} />
                 </Button>
               </div>
 
-              <div
-                ref={
-                  sidePanel === "transcript" ? transcriptScrollRef : undefined
-                }
-                className="flex-1 overflow-hidden"
-              >
-                {sidePanel === "chat" && (
-                  <div className="h-full overflow-y-auto">
-                    <Chat className="h-full" />
-                  </div>
-                )}
-                {sidePanel === "transcript" && (
-                  <div className="h-full overflow-y-auto p-3 space-y-3">
-                    {mergedTranscriptItems.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">
-                        No transcript yet. Start speaking to see live text.
-                      </p>
-                    ) : (
-                      mergedTranscriptItems.map((item) => (
+              <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+                {/* Transcript items */}
+                <div
+                  ref={transcriptScrollRef}
+                  className="flex-1 overflow-y-auto p-3 space-y-3 border-b border-border"
+                >
+                  {mergedTranscriptItems.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No transcript yet. Start speaking to see live text.
+                    </p>
+                  ) : (
+                    mergedTranscriptItems.map((item, idx) => {
+                      // Highlight the topmost (most recent) item from the current speaker
+                      const isCurrentSpeaker =
+                        currentSpeaker && item.speaker === currentSpeaker;
+                      const isTopmost =
+                        isCurrentSpeaker &&
+                        (idx === 0 ||
+                          mergedTranscriptItems
+                            .slice(0, idx)
+                            .every((i) => i.speaker !== currentSpeaker));
+
+                      return (
                         <div
                           key={item.id}
-                          className="border-l-2 border-border pl-3 py-1.5"
+                          className={`border-l-4 pl-3 py-1.5 transition-colors ${
+                            isTopmost
+                              ? "border-l-blue-500 bg-blue-50/20 dark:bg-blue-950/20"
+                              : "border-l-border"
+                          }`}
                         >
-                          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                            {item.speaker}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                              {item.speaker}
+                            </span>
+                            {item.source === "chat" && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-medium">
+                                chat
+                              </span>
+                            )}
+                          </div>
                           <p className="text-foreground text-sm mt-0.5 leading-relaxed">
                             {item.text}
                           </p>
                         </div>
-                      ))
-                    )}
-                  </div>
-                )}
-                {/* Whiteboard - COMMENTED OUT */}
-                {/* {sidePanel === "whiteboard" && <Whiteboard />} */}
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Chat component */}
+                <div className="shrink-0 min-h-0">
+                  <Chat className="h-full" />
+                </div>
               </div>
             </aside>
           )}
         </main>
 
         {/* ── Bottom bar ── */}
-        <div className="shrink-0 border-t border-border bg-card flex flex-col items-center gap-1 py-2 px-4">
+        <div className="shrink-0 flex flex-col items-center gap-1 py-2 px-4">
           {/* ✅ VoiceAssistantControlBar — specialized bar for agent rooms.
                Shows agent state, has built-in leave button, mic toggle.
                Falls back to plain ControlBar when no agent present.        */}
@@ -695,7 +775,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
           )}
 
           {/* Room code share with copy button */}
-          {interviewToken && (
+          {/* {interviewToken && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <span>Room code:</span>
               <code className="font-mono bg-muted px-2 py-1 rounded text-xs">
@@ -714,7 +794,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 <Copy size={14} />
               </Button>
             </div>
-          )}
+          )} */}
         </div>
       </LayoutContextProvider>
     </div>

@@ -1,4 +1,6 @@
 import { useForm } from "react-hook-form";
+import RoleBaseForm from "./RoleBaseForm";
+import JdResumeForm from "./JdResumeForm";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -10,14 +12,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+
 import { useWizardStore } from "@/store/wizardStore";
 
 type FormValues = {
@@ -33,7 +28,11 @@ type FormValues = {
 
 export function Step2InterviewDetails() {
   const { data, setData, nextStep, prevStep } = useWizardStore();
-  const { register, handleSubmit, watch, setValue } = useForm<FormValues>({
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<FormValues>({
     defaultValues: {
       candidateName: data.candidateName,
       jobDescription: data.jobDescription,
@@ -47,13 +46,29 @@ export function Step2InterviewDetails() {
   });
   const interviewType = data.interviewType;
 
+  // If role-based flow, use the dedicated RoleBaseForm which manages its
+  // own submission and advances the wizard. For JD+Resume flow use its form.
+  if (interviewType === "generic_role") {
+    return <RoleBaseForm />;
+  }
+
+  if (interviewType === "jd_resume") {
+    return <JdResumeForm />;
+  }
+
+  const requiredMessage = "This field is required";
+
   const onSubmit = (values: FormValues) => {
     setData(values);
     nextStep();
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5 pt-4">
+    <form
+      onSubmit={handleSubmit(onSubmit)}
+      className="space-y-5 pt-4"
+      noValidate
+    >
       <div className="space-y-2">
         <h1 className="font-heading text-2xl font-semibold tracking-tight">
           Add interview context
@@ -75,100 +90,21 @@ export function Step2InterviewDetails() {
           <Input
             id="candidateName"
             placeholder="Jane Doe"
-            {...register("candidateName")}
+            aria-invalid={Boolean(errors.candidateName)}
+            {...register("candidateName", {
+              required: requiredMessage,
+              validate: (value) => value.trim().length > 0 || requiredMessage,
+            })}
           />
+          {errors.candidateName && (
+            <p className="text-sm text-destructive">
+              {errors.candidateName.message}
+            </p>
+          )}
         </CardContent>
       </Card>
 
-      {interviewType === "jd_resume" && (
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="jobDescription">Job description</Label>
-            <Textarea
-              id="jobDescription"
-              rows={8}
-              placeholder="Paste the role description here"
-              {...register("jobDescription")}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="resumeText">Resume</Label>
-            <Textarea
-              id="resumeText"
-              rows={8}
-              placeholder="Paste the candidate resume here"
-              {...register("resumeText")}
-            />
-          </div>
-        </div>
-      )}
-
-      {interviewType === "company_role" && (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="companyName">Company name</Label>
-            <Input
-              id="companyName"
-              placeholder="Acme Inc."
-              {...register("companyName")}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="roleTitle">Role title</Label>
-            <Input
-              id="roleTitle"
-              placeholder="Senior Backend Engineer"
-              {...register("roleTitle")}
-            />
-          </div>
-        </div>
-      )}
-
-      {interviewType === "generic_role" && (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="targetRole">Target role</Label>
-            <Input
-              id="targetRole"
-              placeholder="Frontend Engineer"
-              {...register("targetRole")}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="experienceLevel">Experience level</Label>
-            <Select
-              // eslint-disable-next-line react-hooks/incompatible-library
-              value={watch("experienceLevel")}
-              onValueChange={(value) =>
-                setValue(
-                  "experienceLevel",
-                  value as FormValues["experienceLevel"],
-                )
-              }
-            >
-              <SelectTrigger id="experienceLevel" className="w-full">
-                <SelectValue placeholder="Choose level" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="junior">Junior</SelectItem>
-                <SelectItem value="mid">Mid</SelectItem>
-                <SelectItem value="senior">Senior</SelectItem>
-                <SelectItem value="staff">Staff</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-      )}
-
-      <div className="space-y-2">
-        <Label htmlFor="customNotes">Custom notes</Label>
-        <Textarea
-          id="customNotes"
-          rows={4}
-          placeholder="Anything else the interviewer should know"
-          {...register("customNotes")}
-        />
-      </div>
+      {/* company-based flow removed for now */}
 
       <div className="flex gap-3">
         <Button

@@ -36,35 +36,15 @@
   html {
     @apply font-sans;
   }
-}
 
-@layer components {
-  .ir-chat-panel {
-    @apply h-full min-h-0 flex flex-col;
+  /* Hide header (includes close button) */
+  .lk-chat-header {
+    display: none !important;
   }
 
-  .ir-chat-panel .lk-chat-header {
-    @apply hidden;
-  }
-
-  .ir-chat-panel .lk-chat-messages {
-    @apply flex-1 min-h-0 overflow-y-auto overflow-x-hidden m-0 p-3 list-none space-y-2;
-  }
-
-  .ir-chat-panel .lk-chat-entry {
-    @apply max-w-full break-words;
-  }
-
-  .ir-chat-panel .lk-chat-form {
-    @apply mt-auto flex items-center gap-2 p-3 border-t border-border bg-card;
-  }
-
-  .ir-chat-panel .lk-chat-form-input {
-    @apply flex-1 h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none;
-  }
-
-  .ir-chat-panel .lk-chat-form-button {
-    @apply inline-flex h-9 items-center justify-center rounded-md bg-primary px-3 text-sm text-primary-foreground;
+  /* Hide messages list */
+  .lk-chat-messages {
+    display: none !important;
   }
 }
 

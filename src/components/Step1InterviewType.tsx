@@ -19,11 +19,6 @@ const OPTIONS = [
       "Standard technical interview for a specific role and experience level.",
   },
   {
-    value: "company_role",
-    label: "Company & role",
-    description: "Tailored to a specific company culture and job title.",
-  },
-  {
     value: "jd_resume",
     label: "JD + Resume",
     description:
@@ -32,7 +27,7 @@ const OPTIONS = [
 ] as const;
 
 type FormValues = {
-  interviewType: "jd_resume" | "company_role" | "generic_role";
+  interviewType: "jd_resume" | "generic_role";
 };
 
 export function Step1InterviewType() {

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 export interface WizardData {
-  interviewType: "jd_resume" | "company_role" | "generic_role";
+  interviewType: "jd_resume" | "generic_role";
   candidateName: string;
   jobDescription: string;
   resumeText: string;

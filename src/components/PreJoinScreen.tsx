@@ -108,7 +108,7 @@ export function PreJoinScreen({
     onJoin({
       username: username.trim() || "candidate",
       roomMode,
-      roomCode: roomCode.trim() || undefined,
+      roomCode: (roomCode ?? "").trim() || undefined,
       audioDeviceId,
       videoDeviceId,
     });
